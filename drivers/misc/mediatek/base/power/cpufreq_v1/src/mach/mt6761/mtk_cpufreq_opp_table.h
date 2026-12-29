@@ -8,10 +8,10 @@
 
 /* FY */
 /* for DVFS OPP table LL */
-#define CPU_DVFS_FREQ0_LL_FY    3000000    /* KHz */
-#define CPU_DVFS_FREQ1_LL_FY    2700000    /* KHz */
-#define CPU_DVFS_FREQ2_LL_FY    2400000    /* KHz */
-#define CPU_DVFS_FREQ3_LL_FY    2100000    /* KHz */
+#define CPU_DVFS_FREQ0_LL_FY    2600000    /* KHz */
+#define CPU_DVFS_FREQ1_LL_FY    2400000    /* KHz */
+#define CPU_DVFS_FREQ2_LL_FY    2200000    /* KHz */
+#define CPU_DVFS_FREQ3_LL_FY    2000000    /* KHz */
 #define CPU_DVFS_FREQ4_LL_FY    1800000    /* KHz */
 #define CPU_DVFS_FREQ5_LL_FY    1500000    /* KHz */
 #define CPU_DVFS_FREQ6_LL_FY    1200000    /* KHz */
