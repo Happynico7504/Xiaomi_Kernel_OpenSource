@@ -23,9 +23,9 @@ static unsigned int fyTbl[NR_FREQ * NR_MT_CPU_DVFS][ARRAY_COL_SIZE] = {
 	{ 600, 45, 2, 1 },
 	{ 500, 29, 2, 1 },
 	{ 400, 29, 2, 1 },
-	{ 300, 13, 2, 1 },
-	{ 200, 5, 2, 1 },
-	{ 100, 5, 2, 1 },
+	{ 300, 29, 2, 1 },
+	{ 200, 29, 2, 1 },
+	{ 100, 29, 2, 1 },
 };
 
 static unsigned int sbTbl[NR_FREQ * NR_MT_CPU_DVFS][ARRAY_COL_SIZE] = {

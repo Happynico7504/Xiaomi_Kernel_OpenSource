@@ -38,9 +38,9 @@
 #define CPU_DVFS_VOLT10_VPROC_LL_FY    80000           /* 10uV */
 #define CPU_DVFS_VOLT11_VPROC_LL_FY    70000           /* 10uV */
 #define CPU_DVFS_VOLT12_VPROC_LL_FY    70000           /* 10uV */
-#define CPU_DVFS_VOLT13_VPROC_LL_FY    60000           /* 10uV */
-#define CPU_DVFS_VOLT14_VPROC_LL_FY    55000           /* 10uV */
-#define CPU_DVFS_VOLT15_VPROC_LL_FY    55000           /* 10uV */
+#define CPU_DVFS_VOLT13_VPROC_LL_FY    70000           /* 10uV */
+#define CPU_DVFS_VOLT14_VPROC_LL_FY    70000           /* 10uV */
+#define CPU_DVFS_VOLT15_VPROC_LL_FY    70000           /* 10uV */
 
 /* SB */
 /* for DVFS OPP table LL */
