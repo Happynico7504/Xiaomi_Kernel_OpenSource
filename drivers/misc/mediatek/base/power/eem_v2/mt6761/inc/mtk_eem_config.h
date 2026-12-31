@@ -101,7 +101,7 @@ NR_MT_CPU_DVFS,
 
 /* common part: for cci, LL, L */
 #define VBOOT_VAL		(0x2D)
-#define VMAX_VAL		(0x51)
+#define VMAX_VAL		(0x7F)
 #define VMIN_VAL		(0x15)
 #define VCO_VAL			(0x15)
 #define DVTFIXED_VAL		(0x8)
