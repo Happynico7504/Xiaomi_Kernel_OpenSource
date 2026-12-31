@@ -96,6 +96,81 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * user space through the dmabuf still fails.
  */
 
+/* The dma-bufs this driver exported that still exist, one per PMR.
+ *
+ * Exporting a PMR again gives the same dma-buf, as the fences used for implicit
+ * synchronisation live in its reservation object: userspace gets the buffer
+ * once to pass it to another process and again each time it needs to attach
+ * or wait for a fence, and all of them have to see the same fences.
+ */
+typedef struct _PVR_DMA_BUF_EXPORT_
+{
+	struct list_head sLink;
+	PMR *psPMR;
+	struct dma_buf *psDmaBuf;
+} PVR_DMA_BUF_EXPORT;
+
+/* Never held while taking another lock */
+static DEFINE_MUTEX(g_ExportLock);
+static LIST_HEAD(g_sExportList);
+
+/* Returns the dma-buf with a reference held, or NULL */
+static struct dma_buf *PVRDmaBufExportFind(PMR *psPMR)
+{
+	PVR_DMA_BUF_EXPORT *psExport;
+	struct dma_buf *psDmaBuf = NULL;
+
+	mutex_lock(&g_ExportLock);
+	list_for_each_entry(psExport, &g_sExportList, sLink)
+	{
+		/* One that is being released has no references left to take */
+		if (psExport->psPMR == psPMR &&
+		    atomic_long_inc_not_zero(&psExport->psDmaBuf->file->f_count))
+		{
+			psDmaBuf = psExport->psDmaBuf;
+			break;
+		}
+	}
+	mutex_unlock(&g_ExportLock);
+
+	return psDmaBuf;
+}
+
+/* Failing to remember it only means the PMR can be exported twice */
+static void PVRDmaBufExportAdd(PMR *psPMR, struct dma_buf *psDmaBuf)
+{
+	PVR_DMA_BUF_EXPORT *psExport = kmalloc(sizeof(*psExport), GFP_KERNEL);
+
+	if (!psExport)
+	{
+		return;
+	}
+
+	psExport->psPMR = psPMR;
+	psExport->psDmaBuf = psDmaBuf;
+
+	mutex_lock(&g_ExportLock);
+	list_add(&psExport->sLink, &g_sExportList);
+	mutex_unlock(&g_ExportLock);
+}
+
+static void PVRDmaBufExportRemove(struct dma_buf *psDmaBuf)
+{
+	PVR_DMA_BUF_EXPORT *psExport, *psNext;
+
+	mutex_lock(&g_ExportLock);
+	list_for_each_entry_safe(psExport, psNext, &g_sExportList, sLink)
+	{
+		if (psExport->psDmaBuf == psDmaBuf)
+		{
+			list_del(&psExport->sLink);
+			kfree(psExport);
+			break;
+		}
+	}
+	mutex_unlock(&g_ExportLock);
+}
+
 static int PVRDmaBufOpsAttach(struct dma_buf *psDmaBuf,
 #if ((LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)) && \
 	!((LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)) && (defined(CHROMIUMOS_KERNEL))))
@@ -223,6 +298,8 @@ static void PVRDmaBufOpsUnmap(struct dma_buf_attachment *psAttachment,
 static void PVRDmaBufOpsRelease(struct dma_buf *psDmaBuf)
 {
 	PMR *psPMR = (PMR *) psDmaBuf->priv;
+
+	PVRDmaBufExportRemove(psDmaBuf);
 
 	PMRUnrefPMR(psPMR);
 }
@@ -1012,6 +1089,23 @@ PhysmemExportDmaBuf(CONNECTION_DATA *psConnection,
 	PVRSRV_ERROR eError;
 	IMG_INT iFd;
 
+	/* Already exported: the same dma-buf, and the reference it took is enough */
+	psDmaBuf = PVRDmaBufExportFind(psPMR);
+	if (psDmaBuf)
+	{
+		iFd = dma_buf_fd(psDmaBuf, O_RDWR);
+		if (iFd < 0)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: Failed to get dma-buf fd (err=%d)",
+			         __func__, iFd));
+			dma_buf_put(psDmaBuf);
+			return PVRSRV_ERROR_OUT_OF_MEMORY;
+		}
+
+		*piFd = iFd;
+		return PVRSRV_OK;
+	}
+
 	mutex_lock(&g_HashLock);
 
 	PMRRefPMR(psPMR);
@@ -1048,6 +1142,9 @@ PhysmemExportDmaBuf(CONNECTION_DATA *psConnection,
 		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
 		goto fail_pmr_ref;
 	}
+
+	/* Before the fd is installed, which makes it reachable from userspace */
+	PVRDmaBufExportAdd(psPMR, psDmaBuf);
 
 	iFd = dma_buf_fd(psDmaBuf, O_RDWR);
 	if (iFd < 0)
