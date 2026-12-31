@@ -55,6 +55,14 @@ struct fakekms {
 	 */
 	struct mutex lock;
 	struct fb_info *info;
+	/*
+	 * The fbdev memory again, mapped write-combining for the frame copy.
+	 * mtkfb maps it with ioremap_nocache(), which on arm64 is device
+	 * memory: every store goes out on its own, about 290 MB/s here against
+	 * about 1.1 GB/s for a write-combined mapping of the same pages.
+	 * NULL when the mapping failed, then screen_base is used.
+	 */
+	void __iomem *fb_wc;
 	bool enabled;
 	bool sleeping;	/* the panel is down for a system suspend */
 	u8 *linebuf;
@@ -503,17 +511,22 @@ static bool fakekms_copy_locked(struct fakekms *fk, struct drm_framebuffer *fb,
 		dma_sync_sg_for_cpu(fk->drm->dev, bo->sgt->sgl,
 				    bo->sgt->orig_nents, DMA_BIDIRECTIONAL);
 	src = bo->vaddr + fb->offsets[0] + y0 * fb->pitches[0] + x * cpp;
-	dst = info->screen_base;
+	dst = fk->fb_wc ? fk->fb_wc : info->screen_base;
 	dst_len = fk->width * info->var.bits_per_pixel / 8;
 
 	for (y = 0; y < fk->height; y++) {
-		if (fb->format->format == fk->native_format) {
-			memcpy_toio(dst, src, dst_len);
-		} else {
+		const u8 *line = src;
+
+		if (fb->format->format != fk->native_format) {
 			fakekms_convert_line(fk, fk->linebuf, src,
 					     fb->format->format, fk->width);
-			memcpy_toio(dst, fk->linebuf, dst_len);
+			line = fk->linebuf;
 		}
+		if (fk->fb_wc)
+			/* normal non-cacheable memory: ldp/stp bursts are fine */
+			memcpy((void __force *)dst, line, dst_len);
+		else
+			memcpy_toio(dst, line, dst_len);
 		src += fb->pitches[0];
 		dst += info->fix.line_length;
 	}
@@ -973,6 +986,12 @@ static int fakekms_attach(struct fb_info *info)
 	 * going to sleep; a client that keeps committing until it is frozen
 	 * (systemd-sleep without logind telling mutter) deadlocked suspend.
 	 */
+	if (info->fix.smem_start && info->fix.smem_len)
+		fk->fb_wc = ioremap_wc(info->fix.smem_start,
+				       info->fix.smem_len);
+	if (!fk->fb_wc)
+		pr_warn(DRIVER_NAME ": no write-combined mapping, copying through screen_base\n");
+
 	fk->wq = alloc_ordered_workqueue(DRIVER_NAME, WQ_HIGHPRI | WQ_FREEZABLE);
 	if (!fk->wq) {
 		ret = -ENOMEM;
@@ -1026,6 +1045,8 @@ err_config:
 	drm_mode_config_cleanup(drm);
 	destroy_workqueue(fk->wq);
 err_linebuf:
+	if (fk->fb_wc)
+		iounmap(fk->fb_wc);
 	kfree(fk->linebuf);
 err_fk:
 	kfree(fk);
@@ -1052,6 +1073,8 @@ static void fakekms_detach(void)
 	drm_mode_config_cleanup(fk->drm);
 	drm_dev_put(fk->drm);
 	platform_device_unregister(fk->pdev);
+	if (fk->fb_wc)
+		iounmap(fk->fb_wc);
 	kfree(fk->linebuf);
 	kfree(fk);
 	fakekms_dev = NULL;
