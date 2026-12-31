@@ -10,7 +10,7 @@
 
 static unsigned int fyTbl[NR_FREQ * NR_MT_CPU_DVFS][ARRAY_COL_SIZE] = {
 	/* Freq, Vproc, post_div, clk_div */
-	{ 3000, 127, 1, 1 },	/* LL */
+	{ 2600, 100, 1, 1 },	/* LL */
 	{ 2400, 95, 1, 1 },
 	{ 2200, 90, 1, 1 },
 	{ 1900, 67, 1, 1 },
