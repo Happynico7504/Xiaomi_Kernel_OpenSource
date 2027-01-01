@@ -407,6 +407,50 @@ static struct dma_fence *dma_buf_signaled_fence(void)
 	return fence;
 }
 
+/* Consumers of a sync_file can't always wait for any number of fences: the
+ * PowerVR driver takes at most 32 per job. A buffer that many contexts have
+ * used can hold more than that, so what is handed out is cut down first.
+ */
+#define DMA_BUF_SYNC_FILE_MAX_FENCES 32
+
+/* Drops the fences that are done, and all but the latest of each context:
+ * later ones on a context imply the earlier ones. Returns how many are left.
+ */
+static unsigned int dma_buf_compact_fences(struct dma_fence **fences,
+					   unsigned int count)
+{
+	unsigned int i, j, out = 0;
+
+	for (i = 0; i < count; i++) {
+		struct dma_fence *f = fences[i];
+		bool merged = false;
+
+		if (dma_fence_is_signaled(f)) {
+			dma_fence_put(f);
+			continue;
+		}
+
+		for (j = 0; j < out; j++) {
+			if (fences[j]->context != f->context)
+				continue;
+
+			if (dma_fence_is_later(f, fences[j])) {
+				dma_fence_put(fences[j]);
+				fences[j] = f;
+			} else {
+				dma_fence_put(f);
+			}
+			merged = true;
+			break;
+		}
+
+		if (!merged)
+			fences[out++] = f;
+	}
+
+	return out;
+}
+
 /* The fences a user of the buffer has to wait for, as one fence */
 static struct dma_fence *dma_buf_get_wait_fence(struct dma_buf *dmabuf,
 						bool write)
@@ -435,13 +479,7 @@ static struct dma_fence *dma_buf_get_wait_fence(struct dma_buf *dmabuf,
 		return dma_buf_signaled_fence() ?: ERR_PTR(-ENOMEM);
 	}
 
-	if (count == 1) {
-		struct dma_fence *one = excl ?: shared[0];
-
-		kfree(shared);
-		return one;
-	}
-
+	/* one array for everything, which the fence array takes over below */
 	fences = kmalloc_array(count, sizeof(*fences), GFP_KERNEL);
 	if (!fences) {
 		for (i = 0; i < shared_count; i++)
@@ -457,7 +495,35 @@ static struct dma_fence *dma_buf_get_wait_fence(struct dma_buf *dmabuf,
 		fences[shared_count] = excl;
 	kfree(shared);
 
-	/* the array owns the fences and the pointers from here on */
+	count = dma_buf_compact_fences(fences, count);
+
+	/* Still too many: the oldest are waited for here instead. */
+	while (count > DMA_BUF_SYNC_FILE_MAX_FENCES) {
+		long timeout = dma_fence_wait_timeout(fences[count - 1], true,
+						      10 * HZ);
+
+		if (timeout <= 0) {
+			for (i = 0; i < count; i++)
+				dma_fence_put(fences[i]);
+			kfree(fences);
+			return ERR_PTR(timeout ? timeout : -ETIME);
+		}
+
+		dma_fence_put(fences[--count]);
+	}
+
+	if (!count) {
+		kfree(fences);
+		return dma_buf_signaled_fence() ?: ERR_PTR(-ENOMEM);
+	}
+
+	if (count == 1) {
+		struct dma_fence *one = fences[0];
+
+		kfree(fences);
+		return one;
+	}
+
 	array = dma_fence_array_create(count, fences,
 				       dma_fence_context_alloc(1), 1, false);
 	if (!array) {
